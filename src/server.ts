@@ -20,6 +20,20 @@ const MCP_SESSION_CLEANUP_INTERVAL_MS = 5 * 60 * 1_000;
 const MCP_BODY_LIMIT = "2mb";
 export const REPORELAY_BRIDGE_HEADER = "X-RepoRelay-Bridge-Secret";
 
+export type RepoRelayToolRegistrar = (
+  server: McpServer,
+  config: ServerConfig,
+  workspaces: WorkspaceRegistry,
+) => void;
+
+export interface ServerProfile {
+  name?: string;
+  title?: string;
+  description?: string;
+  instructions?: string;
+  registerTools?: RepoRelayToolRegistrar;
+}
+
 interface ToolTextResult extends Record<string, unknown> {
   content: [{ type: "text"; text: string }];
   structuredContent: { result: string };
@@ -171,21 +185,30 @@ export function registerRepoRelayTools(
   );
 }
 
-function createMcpServer(config: ServerConfig, workspaces: WorkspaceRegistry): McpServer {
+function defaultInstructions(config: ServerConfig): string {
+  return config.handoffWritesEnabled
+    ? "Use RepoRelay to inspect the one approved repository. Call open_workspace once, then use list_files, read_file, and search_files. The only writes available are fixed-target updates to NEXT_TASK.md, REVIEW.md, and STATE.json under .ai-handoff; there is no shell, process, Git, edit, patch, artifact, worktree, skill, subagent, or unrestricted filesystem capability."
+    : "Use RepoRelay to inspect the one approved repository. Call open_workspace once, then use list_files, read_file, and search_files. This connection is read-only; there is no shell, process, Git, edit, patch, artifact, worktree, skill, subagent, or unrestricted filesystem capability.";
+}
+
+function createMcpServer(
+  config: ServerConfig,
+  workspaces: WorkspaceRegistry,
+  profile: ServerProfile,
+): McpServer {
   const server = new McpServer(
     {
-      name: "reporelay",
-      title: "RepoRelay",
+      name: profile.name ?? "reporelay",
+      title: profile.title ?? "RepoRelay",
       version: "1.2.5",
-      description: "A local-first MCP bridge for constrained repository review and fixed handoff coordination.",
+      description: profile.description ?? "A local-first MCP bridge for constrained repository review and fixed handoff coordination.",
     },
     {
-      instructions: config.handoffWritesEnabled
-        ? "Use RepoRelay to inspect the one approved repository. Call open_workspace once, then use list_files, read_file, and search_files. The only writes available are fixed-target updates to NEXT_TASK.md, REVIEW.md, and STATE.json under .ai-handoff; there is no shell, process, Git, edit, patch, artifact, worktree, skill, subagent, or unrestricted filesystem capability."
-        : "Use RepoRelay to inspect the one approved repository. Call open_workspace once, then use list_files, read_file, and search_files. This connection is read-only; there is no shell, process, Git, edit, patch, artifact, worktree, skill, subagent, or unrestricted filesystem capability.",
+      instructions: profile.instructions ?? defaultInstructions(config),
     },
   );
   registerRepoRelayTools(server, config, workspaces);
+  profile.registerTools?.(server, config, workspaces);
   return server;
 }
 
@@ -227,7 +250,7 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
-export function createServer(config = loadConfig()): RunningServer {
+export function createServer(config = loadConfig(), profile: ServerProfile = {}): RunningServer {
   assertRepoRelaySafety(config);
   const allowedHosts = Array.from(new Set([config.host, ...config.allowedHosts]));
   const app = express();
@@ -261,7 +284,7 @@ export function createServer(config = loadConfig()): RunningServer {
   });
 
   app.get("/healthz", (_req, res) => {
-    res.json({ ok: true, name: "reporelay" });
+    res.json({ ok: true, name: profile.name ?? "reporelay" });
   });
 
   const authenticateBridge = (req: Request, res: Response, next: NextFunction) => {
@@ -319,7 +342,7 @@ export function createServer(config = loadConfig()): RunningServer {
             });
           }
         };
-        const server = createMcpServer(config, workspaces);
+        const server = createMcpServer(config, workspaces, profile);
         await server.connect(transport);
       } else {
         sendJsonRpcError(res, 400, -32000, "No valid MCP session");
