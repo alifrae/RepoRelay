@@ -99,6 +99,7 @@ async function runGitRaw(workspaceRoot: string, commandArgs: string[]): Promise<
           GIT_PAGER: "cat",
           GIT_EXTERNAL_DIFF: "",
           GIT_OPTIONAL_LOCKS: "0",
+          GIT_LITERAL_PATHSPECS: "1",
         },
       },
     );
