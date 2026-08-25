@@ -6,6 +6,15 @@ const MAX_CAPTURE_CHARACTERS = 512 * 1024;
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const MAX_TIMEOUT_SECONDS = 600;
 const MAX_TARGETS = 20;
+const SENSITIVE_ENV_NAME = /(?:TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|CREDENTIAL|PRIVATE[_-]?KEY)/i;
+const BLOCKED_PYTHON_ENV = new Set([
+  "PYTHONPATH",
+  "PYTHONSTARTUP",
+  "PYTHONINSPECT",
+  "PYTHONBREAKPOINT",
+  "PYTEST_ADDOPTS",
+  "PYTEST_PLUGINS",
+]);
 
 export interface PytestRunOptions {
   targets: string[];
@@ -77,6 +86,18 @@ export async function validateTargets(workspaceRoot: string, targets: readonly s
   return validated;
 }
 
+export function buildVerificationEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    const upper = name.toUpperCase();
+    if (upper.startsWith("REPORELAY_") || SENSITIVE_ENV_NAME.test(upper) || BLOCKED_PYTHON_ENV.has(upper)) continue;
+    sanitized[name] = value;
+  }
+  sanitized.PYTHONNOUSERSITE = "1";
+  return sanitized;
+}
+
 async function runProcess(
   executable: string,
   args: string[],
@@ -89,7 +110,7 @@ async function runProcess(
       shell: false,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
-      env: process.env,
+      env: buildVerificationEnvironment(),
     });
 
     let stdout = "";
