@@ -2,13 +2,13 @@
 
 ## Security boundary
 
-RepoRelay is an authenticated, loopback-only MCP bridge for one explicitly
-approved repository. The recommended CLI quickstart exposes exactly seven
-tools by default: the four inspection tools `open_workspace`, `list_files`,
-`read_file`, and `search_files`, plus the three fixed handoff writers. The
-optional inspection-only quickstart (`--no-handoff-writes`) exposes exactly
-four read/search tools, does not initialize `.ai-handoff`, and does not create
-or modify `AGENTS.md`.
+RepoRelay's recommended review mode is an authenticated, loopback-only MCP
+bridge for one explicitly approved repository. The recommended CLI quickstart
+exposes exactly seven tools by default: the four inspection tools
+`open_workspace`, `list_files`, `read_file`, and `search_files`, plus the three
+fixed handoff writers. The optional inspection-only quickstart
+(`--no-handoff-writes`) exposes exactly four read/search tools, does not
+initialize `.ai-handoff`, and does not create or modify `AGENTS.md`.
 
 The three handoff writers `write_next_task`, `write_review`, and
 `update_handoff_state` are pathless. They can replace only the pre-existing
@@ -16,10 +16,39 @@ The three handoff writers `write_next_task`, `write_review`, and
 `.ai-handoff/STATE.json` files. `.ai-handoff/RESULT.md` remains implementer-
 owned and is not a writer target.
 
-The public server contains no active path for shell or process execution, Git,
-arbitrary file creation or edits, patches, deletes, artifacts, worktrees,
+The normal review server contains no active path for shell or process execution,
+Git, arbitrary file creation or edits, patches, deletes, artifacts, worktrees,
 local-agent execution, SDK orchestration, skills/subagents, OAuth, database
 persistence, or UI workspace management.
+
+### Controlled implementer profile
+
+`reporelay implementer <repository>` is a separate explicit opt-in profile. It
+reuses the same loopback, authentication, approved-root, host-validation, and
+MCP transport boundary as the review server, but adds a constrained
+inspect/edit/diff/test loop:
+
+- editable UTF-8 files must be inspected first and existing-file edits require a
+  matching SHA-256 precondition;
+- new files use exclusive creation and cannot overwrite an existing path;
+- exact text edits require occurrence-count preconditions;
+- `.git`, `.ai-handoff`, credential paths, private-key formats,
+  `.github/workflows`, and common agent-instruction files remain non-editable;
+- Git access is limited to fixed read-only status and diff operations with
+  external diff and text conversion disabled;
+- verification is limited to `python -m pytest` against explicit
+  repository-contained targets and does not use a shell;
+- delete, arbitrary process execution, arbitrary shell, arbitrary Git commands,
+  commit, push, reset, checkout, merge, rebase, and branch mutation remain
+  absent.
+
+The implementer profile has a materially stronger threat model than review
+mode. `run_pytest` imports and executes repository code with the local RepoRelay
+process user's operating-system authority. The absence of shell interpolation
+does not make untrusted test code safe to execute. Only enable this profile for
+repositories whose code the operator is willing to execute locally.
+
+See `docs/implementer-profile.md` for the operating model and intended workflow.
 
 ## Enforced protections
 
@@ -42,29 +71,37 @@ persistence, or UI workspace management.
   only to the current user and `SYSTEM`, failing closed if that ACL operation
   cannot be applied.
 
+The implementer profile additionally enforces bounded UTF-8 edit size,
+protected control paths, SHA-256 optimistic-concurrency checks for existing
+files, exclusive creation for new files, exact occurrence checks for text
+edits, fixed Git argv, fixed pytest argv, explicit test targets, bounded process
+output, and verification timeouts.
+
 ## `reporelay audit`
 
-`reporelay audit <repository>` is an executable local verification, not a
-status banner. It validates the canonical approved root, loopback/authentication
-configuration, starts a temporary authenticated loopback listener, checks
-missing and incorrect credentials, discovers the actual MCP tools, and rejects
-unexpected or dangerous tool capabilities. It also exercises the production
-MCP path against a disposable fixture containing sensitive files, traversal,
-outside-root, symlink/junction, and hard-link attacks. When handoff writers are
-enabled, it verifies their fixed schemas and proves that `.ai-handoff/RESULT.md`
-remains unchanged.
+`reporelay audit <repository>` is an executable local verification for the
+normal review profile, not a status banner. It validates the canonical approved
+root, loopback/authentication configuration, starts a temporary authenticated
+loopback listener, checks missing and incorrect credentials, discovers the
+actual MCP tools, and rejects unexpected or dangerous tool capabilities. It
+also exercises the production MCP path against a disposable fixture containing
+sensitive files, traversal, outside-root, symlink/junction, and hard-link
+attacks. When handoff writers are enabled, it verifies their fixed schemas and
+proves that `.ai-handoff/RESULT.md` remains unchanged.
 
 `reporelay audit <repository> --json` emits a stable JSON object with a
 `schemaVersion`, `passed`, canonical `repository`, and per-check `id`, `area`,
-`status`, and `message` fields. Exit code `0` means no check failed; any
-failure or inability to establish the required authenticated checks returns a
-non-zero exit code. The audit does not inspect or operate ChatGPT Web, an
-external tunnel, or a public deployment, and it does not modify the approved
-repository.
+`status`, and `message` fields. Exit code `0` means no check failed; any failure
+or inability to establish the required authenticated checks returns a non-zero
+exit code. The audit does not inspect or operate ChatGPT Web, an external
+tunnel, or a public deployment, and it does not modify the approved repository.
 
-These checks are covered by the focused tests in `src/config.test.ts`,
-`src/review-files.test.ts`, `src/mcp-tools.test.ts`, `src/bridge-auth.test.ts`,
-and `src/audit.test.ts`.
+The normal review checks are covered by the focused tests in
+`src/config.test.ts`, `src/review-files.test.ts`, `src/mcp-tools.test.ts`,
+`src/bridge-auth.test.ts`, and `src/audit.test.ts`. Implementer edit/Git/test
+containment has separate focused tests; the normal review audit intentionally
+continues to reject implementer-only tools because they are not part of that
+profile.
 
 ## Limitations
 
@@ -74,6 +111,12 @@ identity checks but cannot be eliminated. The sensitive-path list is defense in
 depth, not a complete secret scanner. An external HTTPS tunnel is a separate
 security boundary and must be authenticated, loopback-restricted, and monitored
 independently.
+
+The controlled implementer profile is not a full coding-agent sandbox. Pytest
+can execute arbitrary Python reachable from the selected tests. Git status/diff
+can expose non-sensitive working-tree content through their output. File-edit
+protections reduce blast radius but do not make an already-malicious local
+repository trustworthy.
 
 Do not approve a repository containing credentials that the reviewer should not
 receive. Never put bridge secrets, tunnel keys, personal paths, or runtime logs
