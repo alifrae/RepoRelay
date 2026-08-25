@@ -5,12 +5,17 @@ import { fileURLToPath } from "node:url";
 import { formatSecurityAudit, resolveAuditBridgeSecret, runSecurityAudit } from "./audit.js";
 import { createServer } from "./server.js";
 import { loadConfig } from "./config.js";
+import {
+  parseImplementerQuickstartArgs,
+  startImplementerQuickstart,
+  type ImplementerQuickstartSummary,
+} from "./implementer-quickstart.js";
 import { startQuickstart, type QuickstartSummary } from "./quickstart.js";
 import { doctorTunnel, runTunnel as startTunnel, setupTunnel } from "./tunnel.js";
 import { reporelayConfigDir } from "./user-config.js";
 import { shutdownHttpServer } from "./server-shutdown.js";
 
-type Command = "serve" | "quickstart" | "audit" | "doctor" | "tunnel" | "help" | "version";
+type Command = "serve" | "quickstart" | "implementer" | "audit" | "doctor" | "tunnel" | "help" | "version";
 const SUPPORTED_NODE_MAJOR = 22;
 const SUPPORTED_NODE_MIN_MINOR = 19;
 const SUPPORTED_NODE_MAX_MAJOR = 27;
@@ -25,6 +30,9 @@ async function main(argv: string[]): Promise<void> {
       return;
     case "quickstart":
       await runQuickstart(args);
+      return;
+    case "implementer":
+      await runImplementer(args);
       return;
     case "audit":
       await runAudit(args);
@@ -46,7 +54,7 @@ async function main(argv: string[]): Promise<void> {
 
 function normalizeCommand(command: string | undefined): Command {
   if (!command || command === "serve" || command === "start") return "serve";
-  if (command === "quickstart" || command === "audit" || command === "doctor" || command === "tunnel") return command;
+  if (command === "quickstart" || command === "implementer" || command === "audit" || command === "doctor" || command === "tunnel") return command;
   if (command === "help" || command === "--help" || command === "-h") return "help";
   if (command === "version" || command === "--version" || command === "-v") return "version";
   throw new Error(`Unknown command: ${command}`);
@@ -124,6 +132,13 @@ async function runQuickstart(args: string[]): Promise<void> {
   });
   printQuickstartSummary(runtime.summary);
   await waitForSignals(runtime.stop, "quickstart");
+}
+
+async function runImplementer(args: string[]): Promise<void> {
+  const parsed = parseImplementerQuickstartArgs(args);
+  const runtime = await startImplementerQuickstart(parsed);
+  printImplementerSummary(runtime.summary);
+  await waitForSignals(runtime.stop, "implementer");
 }
 
 function parseAuditArgs(args: string[]): AuditArgs {
@@ -278,6 +293,35 @@ function printQuickstartSummary(summary: QuickstartSummary): void {
   console.log("Press Ctrl+C to stop.");
 }
 
+function printImplementerSummary(summary: ImplementerQuickstartSummary): void {
+  console.log("RepoRelay — controlled implementer profile");
+  console.log("");
+  console.log("Repository");
+  console.log(`✓ ${summary.repositoryRoot}`);
+  console.log("");
+  console.log("Capabilities");
+  console.log("✓ Read and search");
+  console.log("✓ Guarded UTF-8 source edits with SHA-256 preconditions");
+  console.log("✓ Read-only Git status and diff");
+  console.log("✓ Targeted pytest without shell interpolation");
+  console.log("");
+  console.log("Still blocked");
+  console.log("✓ Delete");
+  console.log("✓ Git commit/push/reset/checkout and arbitrary Git commands");
+  console.log("✓ Arbitrary shell and process commands");
+  console.log("✓ .git, .ai-handoff, agent-instruction, credential, and GitHub workflow edits");
+  console.log("");
+  console.log("Warning");
+  console.log("! run_pytest executes repository test code with the local RepoRelay user's authority.");
+  console.log("");
+  console.log(`Python: ${summary.pythonExecutable}`);
+  console.log(`Tools: ${summary.tools.join(", ")}`);
+  console.log(`Local MCP: ${summary.localMcpUrl}`);
+  console.log(`Bridge secret file: ${summary.bridgeSecretFile}`);
+  console.log("The managed tunnel endpoint now follows this implementer port.");
+  console.log("Press Ctrl+C to stop.");
+}
+
 async function serve(): Promise<void> {
   const running = createServer(loadConfig());
   const httpServer = running.app.listen(running.config.port, running.config.host, () => {
@@ -334,8 +378,9 @@ function printHelp(): void {
     "A local-first MCP bridge for constrained review of one approved repository.",
     "",
     "Usage:",
-    "  reporelay serve           Start the authenticated loopback bridge",
-    "  reporelay quickstart     Initialize handoff files and self-test the bridge",
+    "  reporelay serve           Start the authenticated loopback review bridge",
+    "  reporelay quickstart     Initialize handoff files and self-test the review bridge",
+    "  reporelay implementer    Start the explicit controlled-edit profile",
     "  reporelay audit <repo>   Verify repository, bridge, MCP surface, and containment",
     "  reporelay doctor         Show configuration and security status",
     "  reporelay tunnel setup  Configure the OpenAI Secure MCP Tunnel once",
@@ -351,6 +396,12 @@ function printHelp(): void {
     "  --secret-file <path>     Bridge secret file",
     "  --append-agent-instructions",
     "  --no-handoff-writes      Optional inspection-only mode: expose the four read-only tools only",
+    "",
+    "Implementer options:",
+    "  [repository-root]        Approved Git repository (defaults to the current directory)",
+    "  --port <port>            Loopback port (default: 7677); the managed tunnel follows this port",
+    "  --secret-file <path>     Bridge secret file",
+    "  --python <executable>    Python executable used only for python -m pytest",
     "",
     "Audit options:",
     "  --json                   Emit stable machine-readable audit results",
@@ -369,7 +420,8 @@ function printHelp(): void {
     "Tunnel doctor:",
     "  --verbose               Show redacted diagnostics",
     "",
-    "The bridge requires X-RepoRelay-Bridge-Secret and never exposes shell, process, Git, patch, artifact, worktree, skill, subagent, or unrestricted write tools.",
+    "The default review bridge never exposes shell, process, Git, patch, artifact, worktree, skill, subagent, or unrestricted write tools.",
+    "The implementer profile is separate and opt-in; it adds guarded file edits, read-only Git status/diff, and targeted pytest only.",
     "",
     "Docs: https://github.com/Lukie-81/RepoRelay#readme",
   ].join("\n"));
