@@ -31,7 +31,7 @@
     "build": "tsc -p tsconfig.build.json",
     "prepack": "npm run build",
     "start": "node dist/cli.js serve",
-    "test": "tsx src/config.test.ts && tsx src/audit.test.ts && tsx src/review-files.test.ts && tsx src/mcp-tools.test.ts && tsx src/bridge-auth.test.ts && tsx src/quickstart.test.ts && tsx src/zip-safe.test.ts && tsx src/tunnel-client-install.test.ts && tsx src/tunnel.test.ts && tsx src/roots.test.ts && tsx src/mcp-sessions.test.ts && tsx src/server-shutdown.test.ts",
+    "test": "tsx src/config.test.ts && tsx src/audit.test.ts && tsx src/review-files.test.ts && tsx src/implementer-files.test.ts && tsx src/implementer-git.test.ts && tsx src/implementer-verify.test.ts && tsx src/mcp-tools.test.ts && tsx src/bridge-auth.test.ts && tsx src/quickstart.test.ts && tsx src/zip-safe.test.ts && tsx src/tunnel-client-install.test.ts && tsx src/tunnel.test.ts && tsx src/roots.test.ts && tsx src/mcp-sessions.test.ts && tsx src/server-shutdown.test.ts",
     "verify:release": "npm run typecheck && npm test && npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "seo:validate": "node scripts/validate-site.mjs",
