@@ -12,10 +12,12 @@ await execFileAsync("git", ["-C", repository, "init"]);
 await execFileAsync("git", ["-C", repository, "config", "user.email", "reporelay@example.invalid"]);
 await execFileAsync("git", ["-C", repository, "config", "user.name", "RepoRelay Test"]);
 await writeFile(join(repository, "tracked.txt"), "before\n", "utf8");
-await execFileAsync("git", ["-C", repository, "add", "tracked.txt"]);
+await writeFile(join(repository, ".env"), "SECRET=before-sensitive-marker\n", "utf8");
+await execFileAsync("git", ["-C", repository, "add", "tracked.txt", ".env"]);
 await execFileAsync("git", ["-C", repository, "commit", "-m", "fixture"]);
 
 await writeFile(join(repository, "tracked.txt"), "after\n", "utf8");
+await writeFile(join(repository, ".env"), "SECRET=after-sensitive-marker\n", "utf8");
 await writeFile(join(repository, "untracked.txt"), "new\n", "utf8");
 
 const status = await getGitStatus(repository);
@@ -25,6 +27,8 @@ assert.match(status, /untracked\.txt/);
 const diff = await getGitDiff(repository);
 assert.match(diff, /-before/);
 assert.match(diff, /\+after/);
+assert.doesNotMatch(diff, /sensitive-marker/);
+assert.doesNotMatch(diff, /\.env/);
 
 const nested = join(repository, "nested");
 await mkdir(nested);
