@@ -37,13 +37,24 @@ async function runGit(workspaceRoot: string, commandArgs: string[]): Promise<str
   try {
     const { stdout, stderr } = await execFileAsync(
       "git",
-      ["-c", "core.pager=cat", "-c", "pager.diff=false", "-C", workspaceRoot, ...commandArgs],
+      [
+        "-c", "core.pager=cat",
+        "-c", "pager.diff=false",
+        "-c", "core.fsmonitor=false",
+        "-C", workspaceRoot,
+        ...commandArgs,
+      ],
       {
         encoding: "utf8",
         windowsHide: true,
         timeout: GIT_TIMEOUT_MS,
         maxBuffer: MAX_GIT_BUFFER,
-        env: { ...process.env, GIT_PAGER: "cat", GIT_EXTERNAL_DIFF: "" },
+        env: {
+          ...process.env,
+          GIT_PAGER: "cat",
+          GIT_EXTERNAL_DIFF: "",
+          GIT_OPTIONAL_LOCKS: "0",
+        },
       },
     );
     const combined = [stdout, stderr].filter(Boolean).join("\n").trimEnd();
