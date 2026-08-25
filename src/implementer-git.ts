@@ -1,11 +1,43 @@
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const MAX_GIT_BUFFER = 1024 * 1024;
 const GIT_TIMEOUT_MS = 30_000;
+
+const BLOCKED_REVIEW_PATH_SEGMENTS = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  ".aws",
+  ".azure",
+  ".gnupg",
+  ".kube",
+  ".ssh",
+  "secrets",
+]);
+
+const BLOCKED_REVIEW_FILENAMES = new Set([
+  ".npmrc",
+  ".netrc",
+  ".git-credentials",
+  "credentials",
+  "credentials.json",
+  "id_rsa",
+  "id_ed25519",
+]);
+
+const BLOCKED_REVIEW_EXTENSIONS = new Set([
+  ".jks",
+  ".key",
+  ".kdbx",
+  ".p12",
+  ".pem",
+  ".pfx",
+  ".ppk",
+]);
 
 export async function getGitStatus(workspaceRoot: string): Promise<string> {
   await assertRepositoryRoot(workspaceRoot);
@@ -14,9 +46,17 @@ export async function getGitStatus(workspaceRoot: string): Promise<string> {
 
 export async function getGitDiff(workspaceRoot: string, staged = false): Promise<string> {
   await assertRepositoryRoot(workspaceRoot);
-  const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
-  if (staged) args.push("--cached");
-  return await runGit(workspaceRoot, args);
+  const baseArgs = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
+  if (staged) baseArgs.push("--cached");
+
+  const changedFilesRaw = await runGitRaw(workspaceRoot, [...baseArgs, "--name-only", "-z"]);
+  const safeFiles = changedFilesRaw
+    .split("\0")
+    .filter(Boolean)
+    .filter((path) => !isSensitiveReviewPath(path));
+  if (safeFiles.length === 0) return "No safe diff output.";
+
+  return await runGit(workspaceRoot, [...baseArgs, "--", ...safeFiles]);
 }
 
 async function assertRepositoryRoot(workspaceRoot: string): Promise<void> {
@@ -34,6 +74,11 @@ async function assertRepositoryRoot(workspaceRoot: string): Promise<void> {
 }
 
 async function runGit(workspaceRoot: string, commandArgs: string[]): Promise<string> {
+  const output = (await runGitRaw(workspaceRoot, commandArgs)).trimEnd();
+  return output || "No output.";
+}
+
+async function runGitRaw(workspaceRoot: string, commandArgs: string[]): Promise<string> {
   try {
     const { stdout, stderr } = await execFileAsync(
       "git",
@@ -57,12 +102,26 @@ async function runGit(workspaceRoot: string, commandArgs: string[]): Promise<str
         },
       },
     );
-    const combined = [stdout, stderr].filter(Boolean).join("\n").trimEnd();
-    return combined || "No output.";
+    if (stderr) {
+      const cleanStderr = stderr.trim();
+      if (cleanStderr) throw new Error(cleanStderr.slice(0, 2_000));
+    }
+    return stdout;
   } catch (error) {
     const details = processErrorDetails(error);
     throw new Error(`Git inspection failed${details ? `: ${details}` : "."}`);
   }
+}
+
+function isSensitiveReviewPath(path: string): boolean {
+  const normalizedPath = path.replace(/\\/g, "/");
+  const segments = normalizedPath.split("/").filter(Boolean);
+  if (segments.some((segment) => BLOCKED_REVIEW_PATH_SEGMENTS.has(segment.toLowerCase()))) return true;
+
+  const filename = basename(normalizedPath).toLowerCase();
+  return (filename === ".env" || (filename.startsWith(".env.") && filename !== ".env.example"))
+    || BLOCKED_REVIEW_FILENAMES.has(filename)
+    || [...BLOCKED_REVIEW_EXTENSIONS].some((extension) => filename.endsWith(extension));
 }
 
 function processErrorDetails(error: unknown): string {
